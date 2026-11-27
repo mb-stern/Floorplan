@@ -184,8 +184,92 @@ const html = markup.replace('__FLOORPLAN_EDITOR_JAVASCRIPT__',
         await restoredDevice.locator('circle').first().click();
         assert.deepEqual(await lastAction(), {ident: 'operate', payload: {floorId: 'ground', itemId: 'lamp'}},
             'restored device sends action without reloading');
+
+        const integerDevice = restored.floors[0].items[0];
+        Object.assign(integerDevice, {_variableType: 1, _rawValue: 0,
+            _profile: {associations: [{value: 0, name: 'Aus'}, {value: 1, name: 'Ein'}]}});
+        await respond({type: 'project', project: restored});
+        await restoredDevice.locator('circle').first().click();
+        const control = page.locator('#controlModal');
+        const currentOption = control.locator('[data-control-value].current');
+        const updateInteger = (variableID, value) => respond({type: 'variableUpdate', variableID,
+            meta: {_variableType: 1, _rawValue: value}});
+        assert.equal(await currentOption.getAttribute('data-control-value'), '0');
+        await control.getByRole('button', {name: 'Ein', exact: true}).click();
+        assert.deepEqual(await lastAction(), {ident: 'operateValue', payload: {floorId: 'ground', itemId: 'lamp', value: 1}});
+        assert.equal(await currentOption.getAttribute('data-control-value'), '0', 'selection follows the reported value');
+        await updateInteger(124, 1);
+        assert.equal(await currentOption.getAttribute('data-control-value'), '0', 'another variable cannot change selection');
+        await updateInteger(123, 1);
+        assert.equal(await control.getAttribute('aria-hidden'), 'false', 'integer control stays open');
+        assert.deepEqual(await currentOption.evaluateAll(buttons => buttons.map(button => button.dataset.controlValue)),
+            ['1'], 'reported value updates the open selection');
+        await updateInteger(123, 2);
+        assert.equal(await currentOption.count(), 0, 'unlisted values clear the selection');
+        await page.mouse.click(2, 2);
+        await updateInteger(123, 1);
+        assert.equal(await control.getAttribute('aria-hidden'), 'true', 'later updates leave the control closed');
+
+        Object.assign(integerDevice, {_rawValue: 30, _profile: {min: 0, max: 100, step: 10, prefix: '~', suffix: '%'}});
+        await respond({type: 'project', project: restored});
+        await restoredDevice.locator('circle').first().click();
+        const slider = control.locator('[data-control-slider]');
+        const sliderLabel = control.locator('[data-slider-value]');
+        await control.locator('[data-control-step="1"]').click();
+        assert.deepEqual(await lastAction(), {ident: 'operateValue', payload: {floorId: 'ground', itemId: 'lamp', value: 40}});
+        assert.equal(await sliderLabel.textContent(), '~40%');
+        const actionCount = await page.evaluate(() => window.actions.length);
+        await updateInteger(123, 50);
+        assert.equal(await slider.inputValue(), '50', 'slider uses the reported value');
+        assert.equal(await sliderLabel.textContent(), '~50%', 'slider label keeps the profile format');
+        assert.equal(await page.evaluate(() => window.actions.length), actionCount, 'live updates do not send another action');
+
+        await page.mouse.click(2, 2);
+        const ground = restored.floors[0];
+        ground.walls = [{id: 'wall', x1: -120, y1: -100, x2: 120, y2: -100}];
+        const windowOpening = {id: 'window', type: 'window', wallId: 'wall', position: 0.5, length: 80,
+            shutterVariableID: 125, _shutterVariableType: 1, _shutterVariableRawValue: 0,
+            _shutterVariableProfile: {associations: [{value: 0, name: 'Zu'}, {value: 1, name: 'Auf'}]}};
+        ground.openings = [windowOpening];
+        await respond({type: 'project', project: restored});
+        const shutterSwitch = page.locator('[data-shutter-control="window"]');
+        await shutterSwitch.click();
+        const activeShutterOption = control.locator('.control-associations button.current');
+        assert.equal(await activeShutterOption.textContent(), 'Zu');
+        await control.getByRole('button', {name: 'Auf', exact: true}).click();
+        assert.deepEqual(await lastAction(), {ident: 'operateOpeningValue', payload: {
+            floorId: 'ground', openingId: 'window', field: 'shutterVariableID', value: 1}});
+        await updateInteger(123, 1);
+        assert.equal(await activeShutterOption.textContent(), 'Zu', 'a device update leaves the shutter selection alone');
+        await updateInteger(125, 1);
+        assert.equal(await control.getAttribute('aria-hidden'), 'false');
+        assert.equal(await activeShutterOption.textContent(), 'Auf', 'the open shutter control follows its variable');
+        await page.mouse.click(2, 2);
+        await updateInteger(125, 0);
+        assert.equal(await control.getAttribute('aria-hidden'), 'true');
+        assert.equal(await activeShutterOption.textContent(), 'Auf', 'live updates skip the closed control');
+        await shutterSwitch.click();
+        assert.equal(await activeShutterOption.textContent(), 'Zu', 'reopening shows the latest shutter value');
+
+        await page.mouse.click(2, 2);
+        Object.assign(windowOpening, {shutterVariableID: 0, shutterSecondaryVariableID: 126,
+            _shutterSecondaryVariableType: 1, _shutterSecondaryVariableRawValue: 20,
+            _shutterSecondaryVariableProfile: {min: 0, max: 100, step: 10, suffix: '%'}});
+        await respond({type: 'project', project: restored});
+        await shutterSwitch.click();
+        const shutterSlider = control.getByRole('slider');
+        const shutterLabel = control.locator('.control-slider-value');
+        assert.equal(await shutterLabel.textContent(), '20%');
+        await control.getByTitle('Einen Schritt größer').click();
+        assert.deepEqual(await lastAction(), {ident: 'operateOpeningValue', payload: {
+            floorId: 'ground', openingId: 'window', field: 'shutterSecondaryVariableID', value: 30}});
+        const shutterActionCount = await page.evaluate(() => window.actions.length);
+        await updateInteger(126, 40);
+        assert.equal(await shutterSlider.inputValue(), '40', 'the slider follows the secondary shutter variable');
+        assert.equal(await shutterLabel.textContent(), '40%');
+        assert.equal(await page.evaluate(() => window.actions.length), shutterActionCount, 'a shutter update sends no action');
         assert.deepEqual(errors, [], 'no JavaScript runtime errors');
-        console.log('PASS: picker navigation, cancellation, stale responses, search and restored device operation');
+        console.log('PASS: picker navigation, cancellation, stale responses, search, restored device operation and live device and shutter controls');
     } finally {
         await browser.close();
     }

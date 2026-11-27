@@ -124,6 +124,10 @@ Floorplan basiert ursprünglich auf **Easy Floorplan von Nicolas Sandller** und 
 
 ## 📝 Änderungen
 
+### 1.27
+
+- Geöffnete Bedienfenster für Geräte mit Zahlenwerten und für Rollläden zeigen Wertänderungen live an.
+
 ### 1.26
 
 - Die Floorplan-Kachel lässt sich ab Symcon 9.1 auch maximiert anzeigen.

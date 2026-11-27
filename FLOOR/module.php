@@ -2107,6 +2107,7 @@ HTML;
     let variablePickerTarget = null;
     let variablePickerToken = '';
     let iconPickerTarget = null;
+    let syncOpenNumericControl = null;
     let objectTree = [];
     const expandedObjectIDs = new Set([0]);
     let objectTreeSearchTimer = null;
@@ -6484,7 +6485,7 @@ HTML;
                 const value = Number(association.value);
                 const current = Number.isFinite(raw) && raw === value ? ' current' : '';
                 const associationStyle = associationButtonStyle(association.color);
-                html += `<button type="button" class="${current.trim()}" data-shutter-value="${value}"${associationStyle ? ` style="${associationStyle}"` : ''}>${escapeHtml(association.name || String(value))}</button>`;
+                html += `<button type="button" class="${current.trim()}" data-control-value="${value}"${associationStyle ? ` style="${associationStyle}"` : ''}>${escapeHtml(association.name || String(value))}</button>`;
             }
             html += '</div>';
         }
@@ -6504,11 +6505,11 @@ HTML;
             const suffix = String(profile.suffix || '');
             html = `
                 <div class="control-slider">
-                    <div class="control-slider-value" data-shutter-slider-value>${escapeHtml(String(current))}${escapeHtml(suffix)}</div>
+                    <div class="control-slider-value" data-slider-value>${escapeHtml(String(current))}${escapeHtml(suffix)}</div>
                     <div class="control-slider-row">
-                        <button type="button" data-shutter-step="-1" title="Einen Schritt kleiner">−</button>
-                        <input type="range" data-shutter-slider min="${min}" max="${max}" step="${step}" value="${current}">
-                        <button type="button" data-shutter-step="1" title="Einen Schritt größer">+</button>
+                        <button type="button" data-control-step="-1" title="Einen Schritt kleiner">−</button>
+                        <input type="range" data-control-slider min="${min}" max="${max}" step="${step}" value="${current}">
+                        <button type="button" data-control-step="1" title="Einen Schritt größer">+</button>
                     </div>
                     <div class="profile-hint">${escapeHtml(String(min))}${escapeHtml(suffix)} – ${escapeHtml(String(max))}${escapeHtml(suffix)} · Schritt ${escapeHtml(String(step))}${escapeHtml(suffix)}</div>
                 </div>
@@ -6529,31 +6530,7 @@ HTML;
             value
         }));
 
-        controlBody.querySelectorAll('[data-shutter-value]').forEach(btn => {
-            btn.addEventListener('click', () => {
-                send(Number(btn.dataset.shutterValue));
-            });
-        });
-
-        const slider = controlBody.querySelector('[data-shutter-slider]');
-        const sliderValue = controlBody.querySelector('[data-shutter-slider-value]');
-        controlBody.querySelectorAll('[data-shutter-step]').forEach(btn => {
-            btn.addEventListener('click', () => {
-                if (!slider) return;
-                const direction = Number(btn.dataset.shutterStep) || 0;
-                const next = Math.max(Number(slider.min), Math.min(Number(slider.max), Number(slider.value) + direction * Number(slider.step || 1)));
-                slider.value = String(next);
-                if (sliderValue) sliderValue.textContent = `${slider.value}${String(profile.suffix || '')}`;
-                send(Number(slider.value));
-            });
-        });
-        if (slider) {
-            const suffix = String(profile.suffix || '');
-            slider.addEventListener('input', () => {
-                if (sliderValue) sliderValue.textContent = `${slider.value}${suffix}`;
-            });
-            slider.addEventListener('change', () => send(Number(slider.value)));
-        }
+        bindNumericControl(Number(opening[field]), send, value => `${value}${profile.suffix || ''}`);
 
         controlModal.classList.add('open');
         controlModal.setAttribute('aria-hidden', 'false');
@@ -8042,6 +8019,47 @@ HTML;
         sendItemColorBrightnessValue(item, value, colorBrightnessControlForKind(item, 'color'));
     }
 
+    function bindNumericControl(variableID, sendValue, formatSliderValue) {
+        const associationButtons = controlBody.querySelectorAll('[data-control-value]');
+        associationButtons.forEach(button => {
+            button.addEventListener('click', () => sendValue(Number(button.dataset.controlValue)));
+        });
+
+        const slider = controlBody.querySelector('[data-control-slider]');
+        const sliderValue = controlBody.querySelector('[data-slider-value]');
+        const updateSliderLabel = () => {
+            sliderValue.textContent = formatSliderValue(slider.value);
+        };
+        if (slider) {
+            controlBody.querySelectorAll('[data-control-step]').forEach(button => {
+                button.addEventListener('click', () => {
+                    const direction = Number(button.dataset.controlStep) || 0;
+                    const next = Number(slider.value) + direction * Number(slider.step || 1);
+                    slider.value = String(Math.max(Number(slider.min), Math.min(Number(slider.max), next)));
+                    updateSliderLabel();
+                    sendValue(Number(slider.value));
+                });
+            });
+            slider.addEventListener('input', updateSliderLabel);
+            slider.addEventListener('change', () => sendValue(Number(slider.value)));
+        }
+
+        syncOpenNumericControl = (updatedVariableID, rawValue) => {
+            if (updatedVariableID !== variableID) return;
+
+            const value = Number(rawValue);
+            if (!Number.isFinite(value)) return;
+
+            associationButtons.forEach(button => {
+                button.classList.toggle('current', Number(button.dataset.controlValue) === value);
+            });
+            if (slider) {
+                slider.value = String(value);
+                updateSliderLabel();
+            }
+        };
+    }
+
     function stopActiveStream() {
         const img = controlBody?.querySelector('.stream-view img');
         if (!img) return;
@@ -8064,6 +8082,7 @@ HTML;
     }
 
     function closeControlModal() {
+        syncOpenNumericControl = null;
         stopActiveStream();
         controlModal?.classList.remove('open', 'stream-expanded');
         controlModal?.setAttribute('aria-hidden', 'true');
@@ -8075,6 +8094,7 @@ HTML;
         const mediaID = Number(item.variableID) || 0;
         if (mediaID <= 0) return;
 
+        syncOpenNumericControl = null;
         controlModal.classList.remove('stream-expanded');
         controlTitle.textContent = item.name || 'Kamera';
 
@@ -8481,36 +8501,10 @@ HTML;
             }
         }
 
-        controlBody.querySelectorAll('[data-control-value]').forEach(btn => {
-            btn.addEventListener('click', () => {
-                sendItemValue(item, Number(btn.dataset.controlValue));
-            });
+        bindNumericControl(Number(item.variableID), value => sendItemValue(item, value), value => {
+            const currentProfile = item._profile || {};
+            return `${currentProfile.prefix || ''}${value}${currentProfile.suffix || ''}`;
         });
-
-        const slider = controlBody.querySelector('[data-control-slider]');
-        const sliderValue = controlBody.querySelector('[data-slider-value]');
-        controlBody.querySelectorAll('[data-control-step]').forEach(btn => {
-            btn.addEventListener('click', () => {
-                if (!slider) return;
-                const direction = Number(btn.dataset.controlStep) || 0;
-                const next = Math.max(Number(slider.min), Math.min(Number(slider.max), Number(slider.value) + direction * Number(slider.step || 1)));
-                slider.value = String(next);
-                const prefix = String(profile.prefix || '');
-                const suffix = String(profile.suffix || '');
-                if (sliderValue) sliderValue.textContent = `${prefix}${slider.value}${suffix}`;
-                sendItemValue(item, Number(slider.value));
-            });
-        });
-        if (slider) {
-            const prefix = String(profile.prefix || '');
-            const suffix = String(profile.suffix || '');
-            slider.addEventListener('input', () => {
-                if (sliderValue) sliderValue.textContent = `${prefix}${slider.value}${suffix}`;
-            });
-            slider.addEventListener('change', () => {
-                sendItemValue(item, Number(slider.value));
-            });
-        }
 
         controlModal.classList.add('open');
         controlModal.setAttribute('aria-hidden', 'false');
@@ -8891,13 +8885,14 @@ HTML;
                     }
                 }
 
-
+                syncOpenNumericControl?.(variableID, meta._rawValue);
                 render();
                 return;
             }
 
             if (data?.type === 'project' && data.project) {
                 closeVariablePicker();
+                syncOpenNumericControl = null;
 
                 const currentFloorID = state?.activeFloor || '';
                 const currentMode = state?.mode || 'view';
