@@ -2107,6 +2107,7 @@ HTML;
     let variablePickerTarget = null;
     let variablePickerToken = '';
     let iconPickerTarget = null;
+    let syncOpenItemControl = null;
     let objectTree = [];
     const expandedObjectIDs = new Set([0]);
     let objectTreeSearchTimer = null;
@@ -6466,6 +6467,7 @@ HTML;
     function openShutterControl(opening, field = 'shutterVariableID', clientX = null, clientY = null) {
         if (!controlModal || !controlBody || !opening) return;
 
+        syncOpenItemControl = null;
         const secondary = field === 'shutterSecondaryVariableID';
         const profile = secondary
             ? (opening._shutterSecondaryVariableProfile || {})
@@ -8064,6 +8066,7 @@ HTML;
     }
 
     function closeControlModal() {
+        syncOpenItemControl = null;
         stopActiveStream();
         controlModal?.classList.remove('open', 'stream-expanded');
         controlModal?.setAttribute('aria-hidden', 'true');
@@ -8075,6 +8078,7 @@ HTML;
         const mediaID = Number(item.variableID) || 0;
         if (mediaID <= 0) return;
 
+        syncOpenItemControl = null;
         controlModal.classList.remove('stream-expanded');
         controlTitle.textContent = item.name || 'Kamera';
 
@@ -8481,7 +8485,8 @@ HTML;
             }
         }
 
-        controlBody.querySelectorAll('[data-control-value]').forEach(btn => {
+        const associationButtons = controlBody.querySelectorAll('[data-control-value]');
+        associationButtons.forEach(btn => {
             btn.addEventListener('click', () => {
                 sendItemValue(item, Number(btn.dataset.controlValue));
             });
@@ -8489,28 +8494,41 @@ HTML;
 
         const slider = controlBody.querySelector('[data-control-slider]');
         const sliderValue = controlBody.querySelector('[data-slider-value]');
+        const updateSliderLabel = () => {
+            const currentProfile = item._profile || {};
+            sliderValue.textContent = `${currentProfile.prefix || ''}${slider.value}${currentProfile.suffix || ''}`;
+        };
         controlBody.querySelectorAll('[data-control-step]').forEach(btn => {
             btn.addEventListener('click', () => {
                 if (!slider) return;
                 const direction = Number(btn.dataset.controlStep) || 0;
                 const next = Math.max(Number(slider.min), Math.min(Number(slider.max), Number(slider.value) + direction * Number(slider.step || 1)));
                 slider.value = String(next);
-                const prefix = String(profile.prefix || '');
-                const suffix = String(profile.suffix || '');
-                if (sliderValue) sliderValue.textContent = `${prefix}${slider.value}${suffix}`;
+                updateSliderLabel();
                 sendItemValue(item, Number(slider.value));
             });
         });
         if (slider) {
-            const prefix = String(profile.prefix || '');
-            const suffix = String(profile.suffix || '');
-            slider.addEventListener('input', () => {
-                if (sliderValue) sliderValue.textContent = `${prefix}${slider.value}${suffix}`;
-            });
+            slider.addEventListener('input', updateSliderLabel);
             slider.addEventListener('change', () => {
                 sendItemValue(item, Number(slider.value));
             });
         }
+
+        syncOpenItemControl = updatedItem => {
+            if (updatedItem !== item) return;
+
+            const value = Number(item._rawValue);
+            if (!Number.isFinite(value)) return;
+
+            associationButtons.forEach(button => {
+                button.classList.toggle('current', Number(button.dataset.controlValue) === value);
+            });
+            if (slider) {
+                slider.value = String(value);
+                updateSliderLabel();
+            }
+        };
 
         controlModal.classList.add('open');
         controlModal.setAttribute('aria-hidden', 'false');
@@ -8798,6 +8816,8 @@ HTML;
                                 item.icon = meta._presentationIcon || meta._objectIcon || 'fa-light fa-circle';
                                 item.iconSvg = '';
                             }
+
+                            syncOpenItemControl?.(item);
                         }
                     }
 
@@ -8898,6 +8918,7 @@ HTML;
 
             if (data?.type === 'project' && data.project) {
                 closeVariablePicker();
+                syncOpenItemControl = null;
 
                 const currentFloorID = state?.activeFloor || '';
                 const currentMode = state?.mode || 'view';
